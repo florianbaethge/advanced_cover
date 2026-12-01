@@ -171,9 +171,9 @@ pytest tests/
 
 # Panel and card
 cd custom_components/advanced_cover/frontend
-npm ci
-npm run build   # writes dist/advanced-cover-panel.js and dist/advanced-cover-card.js (committed)
-npm test
+pnpm install --frozen-lockfile
+pnpm run build  # writes dist/advanced-cover-panel.js and dist/advanced-cover-card.js (committed)
+pnpm test
 ```
 
 CI runs ruff (lint + format), pytest, the frontend build and its unit tests, hassfest and HACS validation. The screenshots are regenerated with `scripts/make_screenshots.js` (panel) and `scripts/make_card_screenshots.js` (card) against a sandbox Home Assistant.
