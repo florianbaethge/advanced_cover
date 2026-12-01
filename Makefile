@@ -23,8 +23,8 @@ test-version:
 
 # Build frontend
 build:
-	cd custom_components/advanced_cover/frontend && npm run build
+	cd custom_components/advanced_cover/frontend && pnpm run build
 
 # Install frontend dependencies
 install:
-	cd custom_components/advanced_cover/frontend && npm install
+	cd custom_components/advanced_cover/frontend && pnpm install
