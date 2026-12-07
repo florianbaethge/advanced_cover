@@ -7,6 +7,7 @@ end to end.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from custom_components.advanced_cover.const import (
@@ -17,8 +18,9 @@ from custom_components.advanced_cover.const import (
     RUN_STATE_DONE,
     RUN_STATE_EXPIRED,
     RUN_STATE_IDLE,
+    UNCONFIRMED_WATCH_SECONDS,
 )
-from custom_components.advanced_cover.executor import ExecutionOutcome
+from custom_components.advanced_cover.executor import ExecutionOutcome, UnconfirmedMove
 from custom_components.advanced_cover.models import (
     ActivePeriod,
     Assignment,
@@ -30,6 +32,7 @@ from custom_components.advanced_cover.models import (
 from custom_components.advanced_cover.scheduler import AdvancedCoverScheduler
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 
 class StubCoordinator:
@@ -855,3 +858,152 @@ async def test_newer_scenario_supersedes_a_running_delay(
     assert executor.calls == 1
 
     await scheduler.async_shutdown()
+
+
+# ------------------------------------------------------- unconfirmed moves
+
+
+def silent_device_outcome(position: int = 15) -> ExecutionOutcome:
+    """The motor moves, but the integration reports that it did not answer."""
+    return ExecutionOutcome(
+        RESULT_UNAVAILABLE,
+        "service call failed: Failed to send request: device did not respond",
+        position,
+        unconfirmed=UnconfirmedMove("cover.test", position, None, 3),
+    )
+
+
+def cover_at(hass: HomeAssistant, position: int) -> None:
+    hass.states.async_set("cover.test", "open", {"current_position": position})
+
+
+async def test_unconfirmed_move_counts_once_the_cover_arrives(
+    hass: HomeAssistant, freezer
+) -> None:
+    """A move the device did not acknowledge is executed when the cover gets there."""
+    await use_utc(hass)
+    freezer.move_to("2026-07-03 08:10:00+00:00")
+    cover_at(hass, 80)
+    coordinator = StubCoordinator(make_data(retry_window_min=60))
+    scheduler = AdvancedCoverScheduler(
+        hass, coordinator, StubExecutor(silent_device_outcome())
+    )
+    await scheduler.async_rebuild_plan()
+    await hass.async_block_till_done()
+
+    run = coordinator.plan[0].runs["c1"]
+    assert run.status == RUN_STATE_DONE
+    assert run.result == RESULT_UNAVAILABLE
+
+    cover_at(hass, 40)  # still on its way
+    await hass.async_block_till_done()
+    assert coordinator.plan[0].runs["c1"].result == RESULT_UNAVAILABLE
+
+    cover_at(hass, 15)
+    await hass.async_block_till_done()
+    run = coordinator.plan[0].runs["c1"]
+    assert run.status == RUN_STATE_DONE
+    assert run.result == RESULT_EXECUTED
+    assert run.reason == (
+        "device did not confirm the command, but the cover reached the target: "
+        "Failed to send request: device did not respond"
+    )
+    assert [log["result"] for log in coordinator.logs][-2:] == [
+        RESULT_UNAVAILABLE,
+        RESULT_EXECUTED,
+    ]
+    assert scheduler._unconfirmed_watches == set()
+
+    await scheduler.async_shutdown()
+
+
+async def test_unconfirmed_move_that_never_arrives_stays_failed(
+    hass: HomeAssistant, freezer
+) -> None:
+    """After the watch window the failed outcome stands and nothing listens."""
+    await use_utc(hass)
+    freezer.move_to("2026-07-03 08:10:00+00:00")
+    cover_at(hass, 80)
+    coordinator = StubCoordinator(make_data(retry_window_min=60))
+    scheduler = AdvancedCoverScheduler(
+        hass, coordinator, StubExecutor(silent_device_outcome())
+    )
+    await scheduler.async_rebuild_plan()
+    await hass.async_block_till_done()
+    assert len(scheduler._unconfirmed_watches) == 1
+
+    freezer.tick(timedelta(seconds=UNCONFIRMED_WATCH_SECONDS + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert scheduler._unconfirmed_watches == set()
+
+    cover_at(hass, 15)  # arrives too late to count
+    await hass.async_block_till_done()
+    assert coordinator.plan[0].runs["c1"].result == RESULT_UNAVAILABLE
+
+    await scheduler.async_shutdown()
+
+
+async def test_unconfirmed_move_survives_a_config_save(
+    hass: HomeAssistant, freezer
+) -> None:
+    """A same-day rebuild carries the run over; arrival still updates it."""
+    await use_utc(hass)
+    freezer.move_to("2026-07-03 08:10:00+00:00")
+    cover_at(hass, 80)
+    coordinator = StubCoordinator(make_data(retry_window_min=60))
+    scheduler = AdvancedCoverScheduler(
+        hass, coordinator, StubExecutor(silent_device_outcome())
+    )
+    await scheduler.async_rebuild_plan()
+    await hass.async_block_till_done()
+
+    await scheduler.async_rebuild_plan()
+    assert coordinator.plan[0].runs["c1"].result == RESULT_UNAVAILABLE
+
+    cover_at(hass, 15)
+    await hass.async_block_till_done()
+    assert coordinator.plan[0].runs["c1"].result == RESULT_EXECUTED
+
+    await scheduler.async_shutdown()
+
+
+async def test_unconfirmed_manual_run_logs_the_arrival(
+    hass: HomeAssistant, freezer
+) -> None:
+    """ "Run now" logs the failure and then the arrival."""
+    await use_utc(hass)
+    freezer.move_to("2026-07-03 12:00:00+00:00")
+    cover_at(hass, 80)
+    coordinator = StubCoordinator(make_data())
+    scheduler = AdvancedCoverScheduler(
+        hass, coordinator, StubExecutor(silent_device_outcome())
+    )
+    await scheduler.async_rebuild_plan()
+    await scheduler.async_run_scenario("s1")
+    cover_at(hass, 15)
+    await hass.async_block_till_done()
+
+    manual = [
+        log for log in coordinator.logs if log["scenario_name"].endswith("(manual)")
+    ]
+    assert [log["result"] for log in manual] == [RESULT_UNAVAILABLE, RESULT_EXECUTED]
+    assert manual[1]["position"] == 15
+
+    await scheduler.async_shutdown()
+
+
+async def test_shutdown_ends_unconfirmed_watches(hass: HomeAssistant, freezer) -> None:
+    await use_utc(hass)
+    freezer.move_to("2026-07-03 08:10:00+00:00")
+    cover_at(hass, 80)
+    coordinator = StubCoordinator(make_data(retry_window_min=60))
+    scheduler = AdvancedCoverScheduler(
+        hass, coordinator, StubExecutor(silent_device_outcome())
+    )
+    await scheduler.async_rebuild_plan()
+    await hass.async_block_till_done()
+    assert len(scheduler._unconfirmed_watches) == 1
+
+    await scheduler.async_shutdown()
+    assert scheduler._unconfirmed_watches == set()

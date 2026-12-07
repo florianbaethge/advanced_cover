@@ -492,6 +492,7 @@
     "reason_safety_delay_ignore": "Window open — waits until {time} for the window to be shut, then closes fully",
     "reason_superseded": "Replaced by the later scenario “{scenario}”",
     "reason_service_failed": "Home Assistant service call failed: {error}",
+    "reason_unconfirmed_reached": "The device did not confirm the command, but the cover reached its target ({error}).",
     "reason_master_off": "The automation master switch was off",
     "reason_cover_off": "Automation is switched off for this cover",
     "reason_removed": "The cover or scenario was removed from the configuration",

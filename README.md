@@ -142,6 +142,8 @@ All services accept an optional `config_entry_id` (needed only with multiple ent
 
 `advanced_cover_action` fires for every outcome with `config_entry_id`, `scenario_id`, `cover_item_id`, `result` (`executed` / `skipped` / `armed` / `expired` / `blocked_safety` / `unavailable`) and `reason` — ideal for notifications ("bedroom cover was blocked: window open").
 
+When a device does not acknowledge a command (`unavailable`, reason `service call failed: …`) but the cover still reaches its target within three minutes, a second event follows with `executed` — see the [FAQ](docs/faq.md).
+
 ## Documentation
 
 | Page | Content |
