@@ -19,3 +19,6 @@ node_modules/
 
 # Internal planning doc (not shipped in the public repo)
 /plan_advanced_cover.md
+
+# Written by the Home Assistant test harness
+tests/testing_config/

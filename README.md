@@ -167,7 +167,7 @@ The day plan, re-arm states and the action log are volatile by design (rebuilt a
 ## Development
 
 ```bash
-# Backend tests (CI installs pytest-homeassistant-custom-component)
+# Backend tests against the current Home Assistant (Python 3.14.2 or newer)
 pip install -r requirements_test.txt
 pytest tests/
 
@@ -178,7 +178,7 @@ pnpm run build  # writes dist/advanced-cover-panel.js and dist/advanced-cover-ca
 pnpm test
 ```
 
-CI runs ruff (lint + format), pytest, the frontend build and its unit tests, hassfest and HACS validation. The screenshots are regenerated with `scripts/make_screenshots.js` (panel) and `scripts/make_card_screenshots.js` (card) against a sandbox Home Assistant.
+CI runs ruff (lint + format), pytest on the current and the oldest supported Home Assistant, the frontend build and its unit tests, hassfest and HACS validation. The screenshots are regenerated with `scripts/make_screenshots.js` (panel) and `scripts/make_card_screenshots.js` (card) against a sandbox Home Assistant.
 
 ## License
 

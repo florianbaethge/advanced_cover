@@ -32,7 +32,8 @@ from custom_components.advanced_cover.models import (
 from custom_components.advanced_cover.scheduler import AdvancedCoverScheduler
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from harness import async_fire_time_changed
 
 
 class StubCoordinator:
@@ -491,7 +492,8 @@ async def test_safety_clamp_without_retry_window_finishes(
 ) -> None:
     """With no retry window a clamped move is simply today's outcome."""
     from homeassistant.util import dt as dt_util
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    from harness import async_fire_time_changed
 
     await use_utc(hass)
     freezer.move_to("2026-07-03 07:59:00+00:00")
@@ -639,7 +641,8 @@ def make_delay_data(
 
 async def _fire_at(hass: HomeAssistant, freezer, when: str) -> None:
     from homeassistant.util import dt as dt_util
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    from harness import async_fire_time_changed
 
     freezer.move_to(when)
     async_fire_time_changed(hass, dt_util.utcnow())
