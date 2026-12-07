@@ -31,6 +31,7 @@ from homeassistant.core import (
 )
 from homeassistant.helpers.event import (
     EventStateChangedData,
+    async_call_later,
     async_track_point_in_time,
     async_track_state_change_event,
 )
@@ -58,10 +59,17 @@ from .const import (
     TRIGGER_FIXED_TIME,
     TRIGGER_SUN_AZIMUTH,
     TRIGGER_SUN_ELEVATION,
+    UNCONFIRMED_WATCH_SECONDS,
     WEEKDAYS,
 )
 from .engine import CoverContext, SunContext, evaluate_conditions, safety_would_block
-from .executor import CoverExecutor, ExecutionOutcome, current_cover_position
+from .executor import (
+    CoverExecutor,
+    ExecutionOutcome,
+    current_cover_position,
+    unconfirmed_move_reached,
+    unconfirmed_reached_reason,
+)
 from .models import Assignment, CoverAction, CoverItem, Scenario, Trigger
 from .sun_math import azimuth_crossing, elevation_crossing, make_angle_funcs
 
@@ -347,6 +355,8 @@ class AdvancedCoverScheduler:
         self._started_unsub: CALLBACK_TYPE | None = None
         self._lock = asyncio.Lock()
         self._shutdown = False
+        # Cancel callbacks of the watches on unacknowledged moves.
+        self._unconfirmed_watches: set[CALLBACK_TYPE] = set()
         # (day, result) of the last first_occurrence_on() call.
         self._first_occurrence_cache: tuple[date, dict[str, Any] | None] | None = None
 
@@ -384,6 +394,8 @@ class AdvancedCoverScheduler:
         if self._started_unsub:
             self._started_unsub()
             self._started_unsub = None
+        for cancel in list(self._unconfirmed_watches):
+            cancel()
         self._teardown_plan()
 
     def _persisted_carryover(
@@ -927,6 +939,7 @@ class AdvancedCoverScheduler:
             ):
                 return
             self._finish_run(occ, run, outcome.result, outcome.reason)
+            self._watch_unconfirmed_run(occ.scenario_id, run.cover_item_id, outcome)
             return
 
         # The delay only covers a move that is ready to run.
@@ -1105,6 +1118,82 @@ class AdvancedCoverScheduler:
             position=run.target_position,
         )
 
+    # ------------------------------------------------------ unconfirmed moves
+
+    def _watch_unconfirmed(
+        self, outcome: ExecutionOutcome, on_reached: Callable[[], None]
+    ) -> None:
+        """Watch a move the device did not acknowledge; call back on arrival.
+
+        Event-driven and outside the scheduler lock: the next covers are not
+        held up. Ends at arrival or after ``UNCONFIRMED_WATCH_SECONDS``; a
+        cover that never gets there keeps its failed outcome.
+        """
+        move = outcome.unconfirmed
+        if move is None or self._shutdown:
+            return
+        if unconfirmed_move_reached(self.hass.states.get(move.entity_id), move):
+            on_reached()
+            return
+
+        unsubs: list[CALLBACK_TYPE] = []
+
+        @callback
+        def _cancel() -> None:
+            for unsub in unsubs:
+                unsub()
+            unsubs.clear()
+            self._unconfirmed_watches.discard(_cancel)
+
+        @callback
+        def _on_state_change(event: Event[EventStateChangedData]) -> None:
+            if unconfirmed_move_reached(event.data["new_state"], move):
+                _cancel()
+                on_reached()
+
+        @callback
+        def _on_timeout(_now: datetime) -> None:
+            _cancel()
+
+        unsubs.append(
+            async_track_state_change_event(
+                self.hass, [move.entity_id], _on_state_change
+            )
+        )
+        unsubs.append(
+            async_call_later(self.hass, UNCONFIRMED_WATCH_SECONDS, _on_timeout)
+        )
+        self._unconfirmed_watches.add(_cancel)
+
+    def _watch_unconfirmed_run(
+        self, scenario_id: str, cover_item_id: str, outcome: ExecutionOutcome
+    ) -> None:
+        """Turn a planned run's failed outcome into executed once the cover arrives."""
+        plan_date = self._plan_date
+
+        @callback
+        def _on_reached() -> None:
+            # Look the run up again: a config save rebuilds the plan and
+            # carries outcomes over into new run objects.
+            if self._plan_date != plan_date:
+                return
+            for occ in self._plan:
+                run = occ.runs.get(cover_item_id)
+                if (
+                    occ.scenario_id != scenario_id
+                    or run is None
+                    or run.status != RUN_STATE_DONE
+                    or run.result != RESULT_UNAVAILABLE
+                ):
+                    continue
+                run.result = RESULT_EXECUTED
+                run.reason = unconfirmed_reached_reason(outcome.reason)
+                self._log_run(occ, run, run.result, run.reason)
+                self.coordinator.notify_plan_changed()
+                return
+
+        self._watch_unconfirmed(outcome, _on_reached)
+
     # ----------------------------------------------------------------- re-arm
 
     def _arm_run(
@@ -1252,15 +1341,27 @@ class AdvancedCoverScheduler:
             outcome = await self.executor.async_execute(
                 cover, assignment.resolved_action(scenario.action)
             )
+            log_entry = {
+                "scenario_id": scenario.id,
+                "scenario_name": f"{scenario.name} (manual)",
+                "cover_item_id": cover.id,
+                "cover_name": cover.name,
+                "position": outcome.position,
+            }
             self.coordinator.log_action(
-                scenario_id=scenario.id,
-                scenario_name=f"{scenario.name} (manual)",
-                cover_item_id=cover.id,
-                cover_name=cover.name,
-                result=outcome.result,
-                reason=outcome.reason,
-                position=outcome.position,
+                **log_entry, result=outcome.result, reason=outcome.reason
             )
+
+            def _log_reached(
+                entry: dict[str, Any] = log_entry, failed: ExecutionOutcome = outcome
+            ) -> None:
+                self.coordinator.log_action(
+                    **entry,
+                    result=RESULT_EXECUTED,
+                    reason=unconfirmed_reached_reason(failed.reason),
+                )
+
+            self._watch_unconfirmed(outcome, _log_reached)
 
     # -------------------------------------------------------------- reporting
 

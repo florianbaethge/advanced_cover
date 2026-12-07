@@ -56,6 +56,11 @@ export function formatReason(
     );
   m = reason.match(/^superseded by scenario '([\s\S]*)'$/);
   if (m) return t(hass, "config_panel.reason_superseded", { scenario: m[1] });
+  m = reason.match(
+    /^device did not confirm the command, but the cover reached the target: ([\s\S]*)$/
+  );
+  if (m)
+    return t(hass, "config_panel.reason_unconfirmed_reached", { error: m[1] });
   m = reason.match(/^(?:service|script) call failed: ([\s\S]*)$/);
   if (m) return t(hass, "config_panel.reason_service_failed", { error: m[1] });
   if (reason === "waiting for the sun to reach the facade direction")

@@ -492,6 +492,7 @@
     "reason_safety_delay_ignore": "Raam open — wacht tot {time} of het raam wordt gesloten en sluit dan volledig",
     "reason_superseded": "Vervangen door het latere scenario „{scenario}”",
     "reason_service_failed": "Home Assistant service call mislukt: {error}",
+    "reason_unconfirmed_reached": "Het apparaat heeft de opdracht niet bevestigd, maar de cover heeft zijn doel bereikt ({error}).",
     "reason_master_off": "De automatisering hoofdschakelaar was uit",
     "reason_cover_off": "Automatisering is voor deze cover uitgeschakeld",
     "reason_removed": "De cover of het scenario werd uit de configuratie verwijderd",

@@ -8,10 +8,14 @@ from types import SimpleNamespace
 import pytest
 from custom_components.advanced_cover.executor import (
     CoverExecutor,
+    UnconfirmedMove,
     current_cover_position,
+    unconfirmed_move_reached,
+    unconfirmed_reached_reason,
 )
 from custom_components.advanced_cover.models import CoverAction, CoverItem, SafetyConfig
 from homeassistant.core import State
+from homeassistant.exceptions import HomeAssistantError
 
 # CoverEntityFeature bits
 POS = 1 | 2 | 4  # open, close, set_position
@@ -470,3 +474,101 @@ def test_safety_override_ignore_beats_cover_clamp_mode(loop):
     )
     assert outcome.result == "executed"
     assert hass.services.calls[-1][2]["position"] == 0
+
+
+# ------------------------------------------------------- unconfirmed moves
+
+
+class SilentDeviceServices(FakeServices):
+    """The call reaches the device but the integration reports no answer."""
+
+    async def async_call(self, domain, service, data, blocking=False):
+        await super().async_call(domain, service, data, blocking)
+        raise HomeAssistantError("Failed to send request: device did not respond")
+
+
+def test_failed_call_reports_an_unconfirmed_move(loop):
+    hass = FakeHass(
+        {
+            "cover.test": State(
+                "cover.test",
+                "open",
+                {"supported_features": POS, "current_position": 80},
+            )
+        }
+    )
+    hass.services = SilentDeviceServices()
+    outcome = loop.run_until_complete(
+        CoverExecutor(hass, 3).async_execute(make_cover(), CoverAction(position=15))
+    )
+    assert outcome.result == "unavailable"
+    assert outcome.reason == (
+        "service call failed: Failed to send request: device did not respond"
+    )
+    assert outcome.unavailable_entity_id is None
+    assert outcome.unconfirmed == UnconfirmedMove("cover.test", 15, None, 3)
+
+
+def test_unconfirmed_open_close_cover_expects_the_nearer_end(loop):
+    hass = FakeHass(
+        {"cover.test": State("cover.test", "open", {"supported_features": OPEN_CLOSE})}
+    )
+    hass.services = SilentDeviceServices()
+    outcome = loop.run_until_complete(
+        CoverExecutor(hass, 3).async_execute(make_cover(), CoverAction(position=20))
+    )
+    assert outcome.unconfirmed is not None
+    assert outcome.unconfirmed.position == 0
+
+
+def test_unconfirmed_move_reached():
+    move = UnconfirmedMove("cover.test", 15, None, 3)
+
+    def at(pos, state="open"):
+        return State("cover.test", state, {"current_position": pos})
+
+    assert unconfirmed_move_reached(at(15), move)
+    assert unconfirmed_move_reached(at(13), move)
+    assert not unconfirmed_move_reached(at(12), move)
+    assert not unconfirmed_move_reached(at(80), move)
+    assert not unconfirmed_move_reached(State("cover.test", "unavailable"), move)
+    assert not unconfirmed_move_reached(None, move)
+    # Open/close-only cover sent to the closed end.
+    closed = UnconfirmedMove("cover.test", 0, None, 3)
+    assert unconfirmed_move_reached(State("cover.test", "closed"), closed)
+    assert not unconfirmed_move_reached(State("cover.test", "closing"), closed)
+
+
+def test_unconfirmed_tilt_must_arrive_too():
+    move = UnconfirmedMove("cover.test", 15, 50, 3)
+    assert not unconfirmed_move_reached(
+        State("cover.test", "open", {"current_position": 15}), move
+    )
+    assert not unconfirmed_move_reached(
+        State(
+            "cover.test",
+            "open",
+            {"current_position": 15, "current_tilt_position": 0},
+        ),
+        move,
+    )
+    assert unconfirmed_move_reached(
+        State(
+            "cover.test",
+            "open",
+            {"current_position": 15, "current_tilt_position": 50},
+        ),
+        move,
+    )
+    # Neither position nor tilt to check: never counts as arrived.
+    assert not unconfirmed_move_reached(
+        State("cover.test", "open", {"current_position": 15}),
+        UnconfirmedMove("cover.test", None, None, 3),
+    )
+
+
+def test_unconfirmed_reached_reason_keeps_the_device_error():
+    assert unconfirmed_reached_reason("service call failed: no answer") == (
+        "device did not confirm the command, but the cover reached the target: "
+        "no answer"
+    )
