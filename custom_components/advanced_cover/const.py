@@ -184,6 +184,10 @@ RESULT_EXPIRED: Final = "expired"
 RESULT_BLOCKED_SAFETY: Final = "blocked_safety"
 RESULT_UNAVAILABLE: Final = "unavailable"
 
+# A failed service call may still have reached the device (no acknowledgement
+# but the motor runs). Watch the cover this long for reaching its target.
+UNCONFIRMED_WATCH_SECONDS: Final = 180
+
 EVENT_ACTION: Final = f"{DOMAIN}_action"
 
 # --- Services ---

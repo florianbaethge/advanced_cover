@@ -8,6 +8,9 @@ The action simply runs on the normal cover entity — it never fails because of 
 **Two scenarios hit the same cover in the same minute — who wins?**
 They execute in panel list order (top first); the last executed action determines the final position. The conflict is logged.
 
+**The log says "service call failed: device did not respond", but the cover moved. Why?**
+Some devices carry out a command without acknowledging it, for example a Zigbee curtain motor that ZHA does not fully support yet. Home Assistant then reports the call as failed. Advanced Cover watches such a cover for up to three minutes: once it is where the scenario sent it (within the min position delta), the run counts as *executed* and the log adds "The device did not confirm the command, but the cover reached its target". A cover that does not arrive keeps the failed status. Nothing is sent twice. If it happens on every run, check your device's integration (for ZHA, a matching quirk usually fixes the missing answer).
+
 **Does the integration fight manual movements?**
 No. There is no manual-movement detection and cover-position conditions never re-arm. Use position conditions (baby-room rule) where manual overrides must be respected.
 

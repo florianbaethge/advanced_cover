@@ -53,6 +53,27 @@ from .models import CoverAction, CoverItem
 
 _LOGGER = logging.getLogger(__name__)
 
+SERVICE_FAILED_PREFIX = "service call failed: "
+UNCONFIRMED_REACHED_PREFIX = (
+    "device did not confirm the command, but the cover reached the target: "
+)
+
+
+@dataclass(frozen=True)
+class UnconfirmedMove:
+    """A move whose service call failed although the command may have arrived.
+
+    Some devices act on a command but never acknowledge it (e.g. a Zigbee
+    motor without the right quirk: "device did not respond"). The scheduler
+    watches the entity for a while and counts the move as executed once the
+    cover is where it was sent.
+    """
+
+    entity_id: str
+    position: int | None  # expected position; None = position not moved
+    tilt: int | None  # expected tilt; None = tilt not moved
+    tolerance: int  # the min position delta that counts as "already there"
+
 
 @dataclass(frozen=True)
 class ExecutionOutcome:
@@ -68,6 +89,8 @@ class ExecutionOutcome:
     # target was not reached, so within an open retry window the scheduler
     # keeps waiting for the contact instead of calling it a day.
     safety_clamped: bool = False
+    # The service call failed, but the device may still be moving.
+    unconfirmed: UnconfirmedMove | None = None
 
 
 def current_cover_position(state: State | None) -> int | None:
@@ -86,6 +109,35 @@ def current_cover_position(state: State | None) -> int | None:
         return int(pos)
     except (TypeError, ValueError):
         return None
+
+
+def unconfirmed_move_reached(state: State | None, move: UnconfirmedMove) -> bool:
+    """Whether the cover now sits where the unacknowledged command sent it.
+
+    Uses the same tolerance as the executor's "already at" check: a cover the
+    executor would skip as already in place counts as arrived.
+    """
+    tolerance = max(move.tolerance, 1)
+    if move.position is not None:
+        current = current_cover_position(state)
+        if current is None or abs(current - move.position) >= tolerance:
+            return False
+    if move.tilt is not None:
+        if state is None:
+            return False
+        try:
+            tilt = int(state.attributes[ATTR_CURRENT_TILT_POSITION])
+        except (KeyError, TypeError, ValueError):
+            return False
+        if abs(tilt - move.tilt) >= tolerance:
+            return False
+    return move.position is not None or move.tilt is not None
+
+
+def unconfirmed_reached_reason(failed_reason: str | None) -> str:
+    """Reason for a move that failed to confirm but whose cover arrived."""
+    error = (failed_reason or "").removeprefix(SERVICE_FAILED_PREFIX)
+    return f"{UNCONFIRMED_REACHED_PREFIX}{error}"
 
 
 class CoverExecutor:
@@ -256,11 +308,25 @@ class CoverExecutor:
                     blocking=True,
                 )
         except HomeAssistantError as err:
+            expected_position: int | None = None
+            if position_changed:
+                # Open/close-only covers were sent to the nearer end.
+                expected_position = (
+                    target_position
+                    if caps.supports_position
+                    else (100 if target_position >= 50 else 0)
+                )
             return ExecutionOutcome(
                 RESULT_UNAVAILABLE,
-                f"service call failed: {err}",
+                f"{SERVICE_FAILED_PREFIX}{err}",
                 target_position,
                 safety_clamped=clamped,
+                unconfirmed=UnconfirmedMove(
+                    entity_id=entity_id,
+                    position=expected_position,
+                    tilt=action.tilt_position if tilt_changed else None,
+                    tolerance=delta,
+                ),
             )
 
         return ExecutionOutcome(

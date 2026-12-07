@@ -492,6 +492,7 @@
     "reason_safety_delay_ignore": "Fenster offen — wartet bis {time}, ob das Fenster geschlossen wird, und schließt dann komplett",
     "reason_superseded": "Abgelöst durch das spätere Szenario „{scenario}“",
     "reason_service_failed": "Home-Assistant-Serviceaufruf fehlgeschlagen: {error}",
+    "reason_unconfirmed_reached": "Das Gerät hat den Befehl nicht bestätigt, das Cover hat sein Ziel aber erreicht ({error}).",
     "reason_master_off": "Der Automatik-Hauptschalter war ausgeschaltet",
     "reason_cover_off": "Die Automatik ist für dieses Cover deaktiviert",
     "reason_removed": "Das Cover oder Szenario wurde aus der Konfiguration entfernt",
