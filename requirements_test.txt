@@ -1,7 +1,5 @@
 # Test and lint tooling, exact pins (Renovate bumps them).
-# pytest-homeassistant pins Home Assistant itself: same version number.
-# The CI "minimum" leg does not use this file, see .github/workflows/ci.yml.
+# pytest-homeassistant pins Home Assistant (same version number), pytest and
+# freezegun. The CI "minimum" leg does not use this file, see ci.yml.
 pytest-homeassistant==2026.12.0
-pytest==9.2.0
-freezegun==1.5.5
 ruff==0.17.6
