@@ -1,8 +1,8 @@
-import type { HassConfig, HassEntities, HassEntity } from "home-assistant-js-websocket";
+import type { HassConfig, HassEntityState, HassEntityStates } from "home-assistant-js-websocket";
 
 /** Minimal hass shape for the custom panel. */
 export interface HomeAssistant {
-  states: HassEntities;
+  states: HassEntityStates;
   config?: HassConfig;
   areas?: Record<string, { area_id: string; name: string }>;
   user?: { is_admin?: boolean };
@@ -25,7 +25,7 @@ export interface HomeAssistant {
     values?: Record<string, string | number | null | undefined>
   ) => string;
   /** Localized label for a state, e.g. `("on")` → "On" (chips next to a picker). */
-  formatEntityState?: (stateObj: HassEntity, state?: string) => string;
+  formatEntityState?: (stateObj: HassEntityState, state?: string) => string;
   loadBackendTranslation?(
     category: string,
     integration?: string | string[],
